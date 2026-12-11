@@ -198,6 +198,11 @@ int EMSCRIPTEN_KEEPALIVE libvfs_vfs_register(
   if (!vfs) return SQLITE_NOMEM;
   bzero(vfs, sizeof(VFS));
 
+  // Fork: SQLite3MultipleCiphers registers its VFS shim as the default VFS,
+  // and the methods copied from it below read the VFS they wrap from
+  // pAppData. Carry it over, otherwise they call through NULL.
+  vfs->base.pAppData = backupVfs->pAppData;
+
   vfs->base.iVersion = 2;
   vfs->base.szOsFile = sizeof(VFSFile);
   vfs->base.mxPathname = mxPathName;

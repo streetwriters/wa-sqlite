@@ -130,3 +130,61 @@ describe('cipher', function() {
     });
   }
 });
+
+// SQLite reads 'now' from the VFS's xCurrentTime / xCurrentTimeInt64, which
+// the JavaScript VFSs do not define.
+describe('current time', function() {
+  const TIME_CONFIGS = [
+    ...CONFIGS,
+    { build: 'default', config: 'MemoryVFS' },
+  ];
+  const TIME_QUERIES = [
+    ["SELECT datetime('now')", v => Date.parse(`${v.replace(' ', 'T')}Z`)],
+    ["SELECT julianday('now')", v => (v - 2440587.5) * 86400000],
+    ["SELECT strftime('%s', 'now')", v => Number(v) * 1000],
+  ];
+  const TOLERANCE_MS = 5000;
+
+  for (const { build, config } of TIME_CONFIGS) {
+    if (build === 'jspi' && !supportsJSPI) continue;
+
+    for (const vfsName of [VFS_NAME, 'demo']) {
+      describe(`${config} ${build} ${vfsName}`, function() {
+        const context = new TestContext({ build, config });
+        let proxy;
+
+        afterEach(async function() {
+          if (proxy) await context.destroy(proxy);
+          proxy = null;
+        });
+
+        for (const [sql, toMillis] of TIME_QUERIES) {
+          it(`should evaluate ${sql}`, async function() {
+            proxy = await context.create();
+            const db = await proxy.sqlite3.open_v2('time.db', undefined, vfsName);
+            const rows = await query(proxy.sqlite3, db, sql);
+            await proxy.sqlite3.close(db);
+            expect(Math.abs(toMillis(rows[0][0]) - Date.now())).toBeLessThan(TOLERANCE_MS);
+          });
+        }
+      });
+    }
+
+    describe(`${config} ${build} sleep`, function() {
+      const context = new TestContext({ build, config });
+      let proxy;
+
+      afterEach(async function() {
+        if (proxy) await context.destroy(proxy);
+        proxy = null;
+      });
+
+      // sqlite3_sleep() goes through the default VFS's xSleep.
+      it('should sleep', async function() {
+        proxy = await context.create();
+        const slept = await proxy.module.ccall('sqlite3_sleep', 'number', ['number'], [10]);
+        expect(slept).toBeGreaterThan(0);
+      });
+    });
+  }
+});
